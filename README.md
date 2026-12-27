@@ -1,15 +1,15 @@
 ﻿# SoundKeeper Timer
 
-让 Windows 上的蓝牙音箱晚一点休眠，同时保留自动关机。选一个播放设备，设置希望它在安静多久后休眠，其他输出和麦克风不受影响。
+让 Windows 上的蓝牙音箱晚一点休眠，同时保留自动关机。自动跟随系统默认播放设备，也可手动固定一个输出，设置希望它在安静多久后休眠，其他输出和麦克风不受影响。
 
 A Windows tray companion for a **single selected playback device**. It delays speaker sleep, then releases the audio stream so the speaker can still power itself off.
 
 ## 使用
 
 1. 在 Windows 10/11 x64（.NET Framework 4.8）上，从此目录运行 `powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\BuildTimer.ps1`。首次构建从 NuGet 获取两个校验过 SHA-256 的 NAudio 2.2.1 包，无需 Visual Studio。
-2. 启动 `Bin\SoundKeeperTimer.exe`，右击通知区图标，打开「播放设备」选择已连接的音箱。不要同时运行原版 SoundKeeper。
-3. 将「设备自带休眠时间」设为实测值，再选择目标时间（30、45、60、90 分钟）。默认按 20 分钟原生休眠、45 分钟目标计算。设置保存在程序旁的 timer.ini。设备断开时等待重新连接，绝不切换到其他输出。
-4. 选择「关闭保活」或退出即可恢复原有行为。程序不会自动注册开机启动。
+2. 启动 `Bin\SoundKeeperTimer.exe`，右击通知区图标，默认跟随 Windows 多媒体输出（约每秒检测一次），也可以点击设备名称固定输出。旧版配置首次升级时改为自动跟随，时间设置保留。不要同时运行原版 SoundKeeper。
+3. 将「设备自带休眠时间」设为实测值，再选择目标时间（30、45、60、90 分钟）。默认按 20 分钟原生休眠、45 分钟目标计算。设置保存在程序旁的 timer.ini。固定模式下设备断开会等待重新连接。自动模式随系统切换并重新计时，不跟踪单独应用的音频路由。
+4. 选择「关闭保活」或退出即可恢复原有行为。勾选「开机自启」后在当前用户登录时启动，取消勾选即可移除。默认关闭。
 
 ## 计时原理和限制
 

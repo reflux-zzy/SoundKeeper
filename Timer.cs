@@ -37,16 +37,80 @@ sealed class Controller : ApplicationContext {
     AudioMeterInformation meter;
     WasapiOut output;
 
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "SoundKeeperTimer";
+    int poll;
+    string current = "等待连接";
+    static readonly Color Ink = Color.FromArgb(32, 45, 63);
+    static readonly Color Accent = Color.FromArgb(0, 116, 108);
+    sealed class CleanMenu : ToolStripProfessionalRenderer {
+        public CleanMenu() { RoundedEdges = false; }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) {}
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+            if (e.Item.Selected && e.Item.Enabled)
+                using (var fill = new SolidBrush(Color.FromArgb(224,244,241)))
+                    e.Graphics.FillRectangle(fill, 3, 1, e.Item.Width-6, e.Item.Height-2);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+            if (!e.Item.Enabled && e.Item.Tag as string == "status") {
+                TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, Accent, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                return;
+            }
+            e.TextColor = e.Item.ForeColor;
+            base.OnRenderItemText(e);
+        }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) {
+            var r = e.ImageRectangle;
+            using (var pen = new Pen(Accent, 2))
+                e.Graphics.DrawLines(pen, new[]{new Point(r.Left+2,r.Top+8),
+                    new Point(r.Left+6,r.Top+12),new Point(r.Left+14,r.Top+4)});
+        }
+    }
+    void Style(ToolStrip strip) {
+        strip.BackColor = Color.White;
+        strip.ForeColor = Ink;
+        strip.Renderer = menu.Renderer;
+        foreach (ToolStripItem item in strip.Items) {
+            if (item is ToolStripSeparator) continue;
+            item.Padding = new Padding(5,7,14,7);
+            var next = item as ToolStripMenuItem;
+            if (next != null && next.HasDropDownItems) Style(next.DropDown);
+        }
+    }
+    void AddStartup() {
+        var start = new ToolStripMenuItem("开机自启");
+        menu.Items.Add(start);
+        string command = "\"" + Application.ExecutablePath + "\"";
+        try {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+                start.Checked = key != null && (string)key.GetValue(RunName) == command;
+        } catch { start.Enabled = false; }
+        start.Click += delegate {
+            try {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey)) {
+                    if (start.Checked) key.DeleteValue(RunName, false);
+                    else key.SetValue(RunName, command);
+                }
+            } catch (Exception ex) { MessageBox.Show(ex.Message, "开机自启"); }
+        };
+    }
+    string SelectedId() {
+        if (id != "") return id;
+        using (var d = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
+            return d.ID;
+    }
     public Controller() {
         if (File.Exists(settings)) {
             string[] lines = File.ReadAllLines(settings);
-            if (lines.Length == 3) {
-                id = lines[0];
+            if (lines.Length >= 3) {
+                id = lines.Length == 3 ? "" : lines[0];
                 target = int.Parse(lines[1]);
                 native = int.Parse(lines[2]);
             }
         }
         tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        menu.Font = new Font("Microsoft YaHei UI", 10);
+        menu.Renderer = new CleanMenu();
         tray.ContextMenuStrip = menu;
         tray.Visible = true;
         menu.Opening += delegate { Populate(); };
@@ -59,8 +123,14 @@ sealed class Controller : ApplicationContext {
 
     void Populate() {
         while (menu.Items.Count > 0) menu.Items[0].Dispose();
-        menu.Items.Add(tray.Text).Enabled = false;
-        var list = new ToolStripMenuItem("播放设备");
+        var header = new ToolStripMenuItem(tray.Text.Replace("SoundKeeper · ", "●  ")) { Enabled = false, ForeColor = Accent, Tag = "status" };
+        menu.Items.Add(header);
+        menu.Items.Add(new ToolStripSeparator());
+        var list = new ToolStripMenuItem((id == "" ? "跟随系统  ·  " : "固定  ·  ") + current.Replace("&","&&"));
+        var follow = new ToolStripMenuItem("自动跟随系统输出") { Checked = id == "" };
+        follow.Click += delegate { id = ""; Save(); };
+        list.DropDownItems.Add(follow);
+        list.DropDownItems.Add(new ToolStripSeparator());
         menu.Items.Add(list);
         try {
             foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
@@ -71,12 +141,15 @@ sealed class Controller : ApplicationContext {
                 list.DropDownItems.Add(item);
             }
         } catch (Exception e) { list.DropDownItems.Add(e.Message); }
-        AddTimes("目标关机时间", new int[]{0,30,45,60,90}, true);
-        AddTimes("设备自带休眠时间", new int[]{5,10,15,20,25,30}, false);
-        menu.Items.Add("退出并停止保活", null, delegate { ExitThread(); });
+        AddTimes("目标休眠时间", new int[]{0,30,45,60,90}, true);
+        AddTimes("设备原生休眠", new int[]{5,10,15,20,25,30}, false);
+        menu.Items.Add(new ToolStripSeparator());
+        AddStartup();
+        menu.Items.Add("退出 SoundKeeper", null, delegate { ExitThread(); });
+        Style(menu);
     }
     void AddTimes(string title, int[] times, bool goal) {
-        var list = new ToolStripMenuItem(title);
+        var list = new ToolStripMenuItem(title + "  ·  " + (goal && target == 0 ? "关闭" : (goal ? target : native) + " 分钟"));
         menu.Items.Add(list);
         foreach (int value in times) {
             int n = value;
@@ -88,7 +161,7 @@ sealed class Controller : ApplicationContext {
     }
     void Save() {
         Reset();
-        File.WriteAllLines(settings, new[]{id, target.ToString(), native.ToString()});
+        File.WriteAllLines(settings, new[]{id, target.ToString(), native.ToString(), "v2"});
         retry = 0;
         Tick();
     }
@@ -106,12 +179,20 @@ sealed class Controller : ApplicationContext {
         return minutes < goal - builtIn;
     }
     void Tick() {
-        if (id == "") { tray.Text = "SoundKeeper · 请选择播放设备"; return; }
-        if (target <= native) { tray.Text = "SoundKeeper · 使用设备自带休眠"; return; }
+
+
         if (retry > 0) { retry--; return; }
         try {
-            if (device == null) {
-                device = devices.GetDevice(id);
+            if (device == null || (id == "" && ++poll >= 5)) {
+                poll = 0;
+                string selected = SelectedId();
+                if (device != null && device.ID != selected) Reset();
+                if (device == null) device = devices.GetDevice(selected);
+                current = device.FriendlyName;
+            }
+            if (device.State != DeviceState.Active) throw new InvalidOperationException();
+            if (target <= native) { tray.Text = "SoundKeeper · 使用设备自带休眠"; return; }
+            if (meter == null) {
                 if (device.State != DeviceState.Active) throw new InvalidOperationException();
                 meter = device.AudioMeterInformation;
                 idle.Restart();
@@ -133,6 +214,7 @@ sealed class Controller : ApplicationContext {
             if (tray.Text != label) tray.Text = label;
         } catch (Exception) {
             Reset();
+            current = "等待连接";
             retry = 24;
             tray.Text = "SoundKeeper · 设备断开或不可用，等待重试";
         }
